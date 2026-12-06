@@ -1,0 +1,34 @@
+[project]
+name = "backend"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Nsikak Ekott'", email = "nsikakekott2006@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "dataclasses-json>=0.6.7",
+    "fastapi[standard]>=0.165.2",
+    "joblib>=1.6.0",
+    "lib>=4.0.0",
+    "matplotlib>=3.11.2",
+    "moviepy>=2.2.1",
+    "numpy>=2.5.5",
+    "proglog>=0.1.12",
+    "psutil>=7.2.2",
+    "psutils>=3.3.17",
+    "pydantic",
+    "pydantic-settings>=2.16.4",
+    "tqdm>=4.70.1",
+]
+
+[project.scripts]
+backend = "backend:main"
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.fastapi]
+entrypoint = "backend.main:app"

@@ -1,0 +1,12 @@
+{
+  "name": "anime-undimmer-server",
+  "private": true,
+  "scripts": {
+    "dev:frontend": "bun  run --filter frontend build:watch",
+    "dev:backend": "uv --directory backend run fastapi dev",
+    "dev": "concurrently -n \"FRONTEND,BACKEND\" -c \"cyan,green\" \"bun:dev:frontend\" \"bun:dev:backend\""
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  }
+}

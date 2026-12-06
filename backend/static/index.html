@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Generic Job Runner</title>
+<style>
+  :root {
+    --bg:#0e1116; --panel:#161b22; --line:#263041; --text:#e6edf3;
+    --muted:#8b949e; --accent:#4c8dff; --ok:#2ea043; --warn:#d29922; --bad:#f85149;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;
+         background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; gap:12px; padding:14px 20px;
+           border-bottom:1px solid var(--line); }
+  header h1 { font-size:15px; margin:0; font-weight:600; }
+  .dot { width:9px; height:9px; border-radius:50%; background:var(--bad); }
+  .dot.on { background:var(--ok); }
+  main { display:grid; gap:16px; padding:16px;
+         grid-template-columns:320px minmax(0,1fr) 400px; }
+  @media (max-width:1200px) { main { grid-template-columns:1fr; } }
+  .panel { background:var(--panel); border:1px solid var(--line);
+           border-radius:10px; padding:14px; }
+  .panel h2 { margin:0 0 12px; font-size:13px; color:var(--muted);
+              font-weight:600; text-transform:uppercase; letter-spacing:.06em; }
+  label { display:block; margin-bottom:10px; color:var(--muted); font-size:12px; }
+  input { width:100%; margin-top:4px; padding:8px 10px; border-radius:7px;
+          border:1px solid var(--line); background:#0b0f14; color:var(--text);
+          font:inherit; }
+  button { font:inherit; cursor:pointer; padding:6px 11px; border-radius:7px;
+           border:1px solid var(--line); background:#1f2632; color:var(--text); }
+  button:hover:not(:disabled) { border-color:var(--accent); }
+  button:disabled { opacity:.35; cursor:not-allowed; }
+  button.primary { background:var(--accent); border-color:var(--accent);
+                   color:#fff; width:100%; padding:9px; }
+  .card { border:1px solid var(--line); border-radius:9px; padding:11px 12px;
+          margin-bottom:10px; cursor:pointer; background:#12171e;
+          transition:border-color .15s; }
+  .card.selected { border-color:var(--accent); }
+  .card-head { display:flex; justify-content:space-between; align-items:center;
+               gap:8px; }
+  .name { font-weight:600; overflow:hidden; text-overflow:ellipsis;
+          white-space:nowrap; }
+  .badge { font-size:11px; padding:2px 8px; border-radius:20px;
+           background:#21262d; color:var(--muted); white-space:nowrap; }
+  .badge.s-running, .badge.s-cancelling { background:#12324f; color:#7fb6ff; }
+  .badge.s-queued { background:#2b2611; color:var(--warn); }
+  .badge.s-completed { background:#10281a; color:#4ade80; }
+  .badge.s-failed { background:#3a1417; color:#ff8b86; }
+  .badge.s-cancelled { background:#2a2a2a; color:var(--muted); }
+  .bar { height:6px; background:#0b0f14; border-radius:99px; overflow:hidden;
+         margin:9px 0 7px; }
+  .fill { height:100%; width:0; background:var(--accent);
+          transition:width .1s linear; }
+  .card.done .fill { background:var(--ok); }
+  .meta { display:flex; justify-content:space-between; gap:10px;
+          color:var(--muted); font-size:12px; }
+  .meta .msg { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .actions { display:flex; gap:7px; margin-top:10px; }
+  .actions button { padding:4px 9px; font-size:12px; }
+  pre { margin:0; font-size:12px; white-space:pre-wrap; word-break:break-word; }
+  .empty { color:var(--muted); font-size:12px; }
+  #stream { max-height:60vh; overflow:auto; border:1px solid var(--line);
+            border-radius:8px; background:#0b0f14; padding:8px; }
+  .evt { padding:4px 6px; border-bottom:1px solid #1a212b; font-size:12px; }
+  .evt:last-child { border-bottom:none; }
+  .evt .st { font-weight:600; margin-right:6px; }
+  .evt .st-running { color:#7fb6ff; }
+  .evt .st-completed { color:#4ade80; }
+  .evt .st-cancelled { color:var(--muted); }
+  .evt .st-failed { color:#ff8b86; }
+  .evt .seq { color:#3f4956; margin-right:6px; }
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="dot"></span>
+  <h1>Generic Job Runner</h1>
+  <span style="color:var(--muted);font-size:12px" id="conn">connecting…</span>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>New job</h2>
+    <form id="create-form">
+      <label>Input file <input name="input_file" value="demo.mp4" /></label>
+      <label>Output file <input name="output_file" value="out.mp4" /></label>
+      <label>Output dir <input name="output_dir" value="./out" /></label>
+      <button class="primary" type="submit">Create &amp; queue</button>
+    </form>
+    <p class="empty" style="margin-top:14px">
+      Tune per-frame cost with
+      <code>SYNCJOB_SIM_WORK_MS</code> and frame count with
+      <code>SYNCJOB_SIM_FRAMES</code>.
+    </p>
+  </section>
+
+  <section class="panel">
+    <h2>Jobs <span id="count" style="color:var(--text)"></span></h2>
+    <div id="jobs"><p class="empty">No jobs yet.</p></div>
+  </section>
+
+  <aside class="panel">
+    <h2 id="detail-title">Event stream</h2>
+    <p class="empty" id="detail-hint">
+      Click a job card to stream <code>/ws/jobs/{id}</code>.
+      Every <code>AnimeEvent</code> is appended to the log below.
+    </p>
+    <div id="stream"></div>
+  </aside>
+</main>
+
+<script>
+const WS_PROTO = location.protocol === "https:" ? "wss:" : "ws:";
+const $ = (id) => document.getElementById(id);
+const jobsEl = $("jobs"), countEl = $("count"), dotEl = $("dot");
+const connEl = $("conn"), streamEl = $("stream");
+const detailTitle = $("detail-title"), detailHint = $("detail-hint");
+
+const jobs = new Map();
+const TERMINAL = ["completed", "cancelled", "failed"];
+
+let selectedId = null;
+let jobWs = null;
+let sinceParam = 0;
+let received = 0;
+let lastStatus = null;
+
+/* ---------------------------------------------------------------- cards */
+function createCard(job) {
+  const card = document.createElement("div");
+  card.className = "card";
+  card.dataset.id = job.id;
+
+  const head = document.createElement("div");
+  head.className = "card-head";
+  const name = document.createElement("span");
+  name.className = "name";
+  const badge = document.createElement("span");
+  badge.className = "badge";
+  head.append(name, badge);
+
+  const bar = document.createElement("div");
+  bar.className = "bar";
+  const fill = document.createElement("div");
+  fill.className = "fill";
+  bar.appendChild(fill);
+
+  const meta = document.createElement("div");
+  meta.className = "meta";
+  const ticks = document.createElement("span");
+  ticks.className = "ticks";
+  const msg = document.createElement("span");
+  msg.className = "msg";
+  meta.append(ticks, msg);
+
+  const actions = document.createElement("div");
+  actions.className = "actions";
+  [["cancel", "Cancel"], ["delete", "Delete"]].forEach(([act, label]) => {
+    const b = document.createElement("button");
+    b.dataset.act = act;
+    b.textContent = label;
+    actions.appendChild(b);
+  });
+
+  card.append(head, bar, meta, actions);
+  card._refs = { name, badge, fill, ticks, msg };
+  card.addEventListener("click", () => selectJob(job.id));
+  actions.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const act = e.target.dataset.act;
+    if (act) doAction(act, job.id);
+  });
+  return card;
+}
+
+function updateCard(card, job) {
+  const r = card._refs;
+  r.name.textContent = `${job.id} · ${job.args.input_file}`;
+  r.badge.textContent = job.status;
+  r.badge.className = "badge s-" + job.status;
+  const pct = Math.round((job.progress || 0) * 100);
+  r.fill.style.width = pct + "%";
+  card.classList.toggle("done", job.status === "completed");
+  card.classList.toggle("selected", job.id === selectedId);
+  r.ticks.textContent = `${job.event_count} events · ${pct}%`;
+  r.msg.textContent = job.message || "";
+  card.querySelector('[data-act="cancel"]').disabled =
+    ["completed","failed","cancelled","cancelling"].includes(job.status);
+}
+
+function upsertJob(job) {
+  jobs.set(job.id, job);
+  let card = jobsEl.querySelector(`[data-id="${job.id}"]`);
+  if (!card) {
+    const empty = jobsEl.querySelector(".empty");
+    if (empty) empty.remove();
+    card = createCard(job);
+    jobsEl.appendChild(card);
+  }
+  updateCard(card, job);
+  countEl.textContent = `(${jobs.size})`;
+}
+
+function removeJob(id) {
+  jobs.delete(id);
+  const card = jobsEl.querySelector(`[data-id="${id}"]`);
+  if (card) card.remove();
+  countEl.textContent = `(${jobs.size})`;
+  if (!jobs.size) jobsEl.innerHTML = '<p class="empty">No jobs yet.</p>';
+  if (selectedId === id) {
+    detailHint.style.display = "block";
+    detailHint.textContent = "This job was deleted.";
+  }
+}
+
+/* --------------------------------------------------------------- actions */
+async function doAction(act, id) {
+  if (act === "delete") {
+    if (!confirm(`Delete job ${id}?`)) return;
+    await fetch(`/api/jobs/${id}`, { method: "DELETE" });
+    return;
+  }
+  if (act === "cancel") {
+    await fetch(`/api/jobs/${id}/cancel`, { method: "POST" });
+  }
+}
+
+/* ------------------------------------------------------------ create form */
+$("create-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const body = {
+    input_file: f.input_file.value || "demo.mp4",
+    output_file: f.output_file.value || null,
+    output_dir: f.output_dir.value || "",
+    thumbnail: null, modal: false, only_plot: false, custom_scene: null,
+  };
+  const res = await fetch("/api/jobs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) alert(await res.text());
+});
+
+/* --------------------------------------------------------- global socket */
+function connectGlobal() {
+  const ws = new WebSocket(`${WS_PROTO}//${location.host}/ws/jobs`);
+  ws.onopen = () => { dotEl.classList.add("on"); connEl.textContent = "live"; };
+  ws.onclose = () => {
+    dotEl.classList.remove("on");
+    connEl.textContent = "reconnecting…";
+    setTimeout(connectGlobal, 1500);
+  };
+  ws.onerror = () => ws.close();
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.type === "snapshot") {
+      const seen = new Set();
+      (msg.jobs || []).forEach((j) => { seen.add(j.id); upsertJob(j); });
+      for (const id of [...jobs.keys()]) if (!seen.has(id)) removeJob(id);
+    }
+  };
+}
+
+/* ------------------------------------------------------ per-job streaming */
+function renderEvent(seq, event) {
+  const row = document.createElement("div");
+  row.className = "evt";
+  const st = document.createElement("span");
+  st.className = "st st-" + event.status;
+  st.textContent = event.status;
+  const seqEl = document.createElement("span");
+  seqEl.className = "seq";
+  seqEl.textContent = `#${seq}`;
+  const body = document.createElement("span");
+  body.textContent = event.data
+    ? `${event.data.stage} ${event.data.frame}/${event.data.total_frames} ` +
+      `(${Math.round((event.data.progress || 0) * 100)}%)`
+    : "";
+  row.append(seqEl, st, body);
+  streamEl.appendChild(row);
+}
+
+function selectJob(id) {
+  selectedId = id;
+  sinceParam = 0; received = 0; lastStatus = null;
+  document.querySelectorAll(".card").forEach((c) =>
+    c.classList.toggle("selected", c.dataset.id === id));
+
+  if (jobWs) { jobWs.onclose = null; jobWs.close(); jobWs = null; }
+
+  detailTitle.textContent = `Stream · ${id}`;
+  detailHint.style.display = "none";
+  streamEl.innerHTML = "";
+
+  connectJobStream(id);
+}
+
+function connectJobStream(id) {
+  const ws = new WebSocket(
+    `${WS_PROTO}//${location.host}/ws/jobs/${id}?since=${sinceParam}`);
+  jobWs = ws;
+  ws.onmessage = (ev) => {
+    const event = JSON.parse(ev.data);
+    const seq = sinceParam + received;
+    renderEvent(seq, event);
+    received++;
+    lastStatus = event.status;
+    // Auto-scroll only if user is near bottom
+    const nearBottom =
+      streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight < 40;
+    if (nearBottom) streamEl.scrollTop = streamEl.scrollHeight;
+  };
+  ws.onclose = () => {
+    if (selectedId !== id) return;
+    if (TERMINAL.includes(lastStatus)) {
+      detailHint.style.display = "block";
+      detailHint.textContent = "Stream ended (" + lastStatus + ").";
+      return;
+    }
+    // Resume from where we left off — lossless
+    sinceParam = sinceParam + received;
+    received = 0;
+    detailHint.style.display = "block";
+    detailHint.textContent = "Stream disconnected — resuming…";
+    setTimeout(() => {
+      if (selectedId === id) connectJobStream(id);
+    }, 1000);
+  };
+}
+
+connectGlobal();
+</script>
+</body>
+</html>

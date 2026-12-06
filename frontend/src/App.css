@@ -1,0 +1,7 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    @apply bg-bg text-fg font-mono antialiased;
+  }
+}
