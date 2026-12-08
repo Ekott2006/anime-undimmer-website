@@ -1,0 +1,32 @@
+{
+  "name": "old-frontend",
+  "version": "0.0.0",
+  "description": "",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "build:watch": "bun run build && chokidar \"src/**/*\" -c \"bun run build\"",
+    "serve": "vite preview",
+    "lint": "oxlint src"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@solidjs/diagnostics": "^2.0.0",
+    "@solidjs/vite-plugin": "^3.0.0",
+    "eslint-plugin-solid": "~0.20.0",
+    "orval": "^8.52.0",
+    "oxlint": "~1.92.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8"
+  },
+  "dependencies": {
+    "@solidjs/web": "^2.0.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "@tanstack/solid-query": "^5.108.6",
+    "chokidar-cli": "^3.0.0",
+    "solid-js": "^2.0.0",
+    "tailwindcss": "^4.3.5"
+  },
+  "workspaces": ["."]
+}

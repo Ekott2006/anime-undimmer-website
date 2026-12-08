@@ -1,5 +1,4 @@
-import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
-import { createStore, produce } from "solid-js/store";
+import { createEffect, createSignal, createStore, onCleanup, type Accessor } from "solid-js";
 import { TERMINAL_STATUSES, type AnimeEvent, type ProcessingStatus } from "../types";
 
 export interface StreamState {
@@ -63,8 +62,9 @@ export function createJobStream(jobId: Accessor<string | null>) {
         return;
       }
       lastSeq += 1;
-      setEvents(produce((list) => { list.push({ seq: lastSeq, event }); }));
-
+      setEvents((list) => {
+        list.push({ seq: lastSeq, event });
+      })
       if (TERMINAL_STATUSES.has(event.status)) {
         setTerminal(event.status);
         stopped = true;
@@ -84,13 +84,13 @@ export function createJobStream(jobId: Accessor<string | null>) {
     };
   }
 
-  createEffect(() => {
+  createEffect(() => ({}), (value) => {
     const id = jobId();
 
     // reset for the new selection
     stopped = false;
     closeSocket();
-    setEvents(produce((list) => { list.length = 0; }));
+    setEvents((items) => { items = [] });
     setTerminal(null);
     setError(null);
     lastSeq = -1;
@@ -101,11 +101,11 @@ export function createJobStream(jobId: Accessor<string | null>) {
     }
     connect(id);
 
-    onCleanup(() => {
+    return () => {
       stopped = true;
-      closeSocket();
-    });
-  });
+      closeSocket()
+    }
+  })
 
   return { events, status, terminal, error } as const;
 }

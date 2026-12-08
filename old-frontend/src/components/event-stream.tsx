@@ -19,8 +19,8 @@ export const EventStream: Component<Props> = (props) => {
   let container: HTMLDivElement | undefined;
   const [autoScroll, setAutoScroll] = createSignal(true);
 
-  createEffect(() => {
-    props.events.length; // track
+  createEffect(() => {events: props.events}, (value) => {
+    // props.events.length; // track
     if (!autoScroll() || !container) return;
     queueMicrotask(() => {
       if (container) container.scrollTop = container.scrollHeight;

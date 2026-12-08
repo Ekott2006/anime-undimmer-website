@@ -1,180 +1,142 @@
-from __future__ import annotations
-
-import asyncio
 import threading
-import time
-import uuid
-from collections import deque
-from dataclasses import dataclass
-from typing import Any, Callable, Generic, Optional, TypeVar
+from dataclasses import dataclass, field, replace
+from threading import Event
+from typing import Dict, List, Optional
+from uuid import uuid4
 
-from models import TERMINAL, ProcessingStatus
+from dataclasses_json import DataClassJsonMixin
 
-
-ArgsT = TypeVar("ArgsT")
-EventT = TypeVar("EventT")
+from broadcaster import Broadcaster, BroadcasterEventData
+from models import Job, JobUpdate, ProcessingStatus
 
 
 @dataclass
-class Job:
-    id: str
-    args: Any                     # ArgsT at runtime
-    status: ProcessingStatus = ProcessingStatus.QUEUED
-    progress: float = 0.0
-    message: str = "queued"
-    result: Optional[dict] = None
-    error: Optional[str] = None
-    created_at: float = 0.0
-    started_at: Optional[float] = None
-    finished_at: Optional[float] = None
-    event_count: int = 0
+class StoreRecord[TData, TEvent](DataClassJsonMixin):
+    job: Job[TData, TEvent]
+    cancel_event: threading.Event = field(default_factory=threading.Event)
 
 
-class GenericJobStore(Generic[ArgsT, EventT]):
-    """
-    Holds jobs + an append-only event log per job.
-
-    Every event is kept (deque with maxlen=None) so a client that asks for
-    ?since=0 replays the full history.  Pass max_events_per_job to bound
-    memory at the cost of losing old events.
-
-    All methods are safe from any thread.
-    """
-
-    def __init__(
-        self,
-        job_to_dict_fn: Callable[[Job], dict],
-        max_events_per_job: Optional[int] = None,
-    ) -> None:
-        self._jobs: dict[str, Job] = {}
-        self._events: dict[str, deque] = {}
-        self._next_seq: dict[str, int] = {}
-        self._cancel: dict[str, threading.Event] = {}
+class Store[TData, TEvent]:
+    def __init__(self, broadcaster: Broadcaster[TEvent]) -> None:
+        self.broadcaster = broadcaster
+        self.jobs: Dict[str, StoreRecord[TData, TEvent]] = {}
         self._lock = threading.RLock()
-        self._job_to_dict = job_to_dict_fn
-        self._max = max_events_per_job
 
-    # ---------------------------------------------------------------- create
-    def create(self, args: ArgsT) -> Job:
-        with self._lock:
-            job = Job(id=uuid.uuid4().hex[:8], args=args, created_at=time.time())
-            self._jobs[job.id] = job
-            self._events[job.id] = deque(maxlen=self._max)
-            self._next_seq[job.id] = 0
-            self._cancel[job.id] = threading.Event()
-            return job
+    def create(self, payload: TData) -> str:
+        job_id = uuid4().hex[:8]
+        job = Job[TData, TEvent](id=job_id, data=payload)
 
-    # ------------------------------------------------------------------ read
-    def get(self, job_id: str) -> Optional[Job]:
         with self._lock:
-            return self._jobs.get(job_id)
+            self.jobs[job_id] = StoreRecord[TData, TEvent](job=job)
+            event_data = BroadcasterEventData[TEvent](job.status, job_id, None)
 
-    def all(self) -> list[Job]:
-        with self._lock:
-            return sorted(self._jobs.values(), key=lambda j: j.created_at)
+        self.broadcaster.mark(event_data)
+        return job_id
 
-    def events_since(
-        self, job_id: str, since: int, limit: Optional[int] = None
-    ) -> list[tuple[int, EventT]]:
+    def update_payload(self, job_id: str, payload: TData) -> Optional[TData]:
         with self._lock:
-            log = self._events.get(job_id)
-            if log is None:
-                return []
-            out: list[tuple[int, EventT]] = []
-            for seq, event in log:
-                if seq >= since:
-                    out.append((seq, event))
-                    if limit and len(out) >= limit:
-                        break
-            return out
+            record = self.jobs.get(job_id)
 
-    # ----------------------------------------------------------------- write
-    def update(self, job_id: str, **fields: Any) -> Optional[Job]:
-        with self._lock:
-            job = self._jobs.get(job_id)
-            if job is None:
+            if record is None or record.job.status != ProcessingStatus.QUEUED:
                 return None
-            for k, v in fields.items():
-                setattr(job, k, v)
-            return job
 
-    def append_event(self, job_id: str, event: EventT) -> int:
+            record.job.data = payload
+            return payload
+
+    def update(self, job_id: str, patch: JobUpdate[TEvent]) -> bool:
         with self._lock:
-            log = self._events.get(job_id)
-            if log is None:
-                raise KeyError(job_id)
-            seq = self._next_seq[job_id]
-            self._next_seq[job_id] = seq + 1
-            log.append((seq, event))
-            job = self._jobs.get(job_id)
-            if job is not None:
-                job.event_count = seq + 1
-            return seq
+            record = self.jobs.get(job_id)
+            if record is None:
+                return False
+
+            next_events = (
+                [*record.job.events, patch.event]
+                if patch.event is not None
+                else list(record.job.events)
+            )
+            next_status = (
+                patch.status if patch.status is not None else record.job.status
+            )
+
+            record.job = replace(
+                record.job,
+                events=next_events,
+                status=next_status,
+                started_at=(
+                    patch.started_at
+                    if patch.started_at is not None
+                    else record.job.started_at
+                ),
+                finished_at=(
+                    patch.finished_at
+                    if patch.finished_at is not None
+                    else record.job.finished_at
+                ),
+            )
+
+            event_data = BroadcasterEventData[TEvent](
+                status=next_status,
+                job_id=job_id,
+                event=patch.event,
+            )
+
+        self.broadcaster.mark(event_data)
+        return True
+
+    def cancel(self, job_id: str) -> bool:
+        with self._lock:
+            record = self.jobs.get(job_id)
+
+            if record is None or record.job.status not in (
+                ProcessingStatus.QUEUED,
+                ProcessingStatus.RUNNING,
+            ):
+                return False
+
+            record.cancel_event.set()
+            event_data = BroadcasterEventData[TEvent](
+                ProcessingStatus.CANCELLING, job_id, None
+            )
+
+        self.broadcaster.mark(event_data)
+        return True
 
     def delete(self, job_id: str) -> bool:
         with self._lock:
-            ev = self._cancel.pop(job_id, None)
-            if ev is not None:
-                ev.set()
-            self._events.pop(job_id, None)
-            self._next_seq.pop(job_id, None)
-            return self._jobs.pop(job_id, None) is not None
-
-    # ------------------------------------------------------------ cancelling
-    def cancel_event(self, job_id: str) -> Optional[threading.Event]:
-        with self._lock:
-            return self._cancel.get(job_id)
-
-    def request_cancel(self, job_id: str) -> bool:
-        with self._lock:
-            ev = self._cancel.get(job_id)
-            if ev is None:
+            if job_id not in self.jobs:
                 return False
-            ev.set()
+
+            # Reuse cancel logic under the same reentrant lock before removing
+            self.cancel(job_id)
+            self.jobs.pop(job_id, None)
             return True
 
-    # ------------------------------------------------------------- serialize
-    def to_dict(self, job: Job) -> dict:
-        return self._job_to_dict(job)
+    def get_all(self) -> List[Job[TData, TEvent]]:
+        with self._lock:
+            jobs = [record.job for record in self.jobs.values()]
+        return sorted(jobs, key=lambda j: j.created_at)
 
+    def get_record(self, job_id: str) -> Optional[StoreRecord[TData, TEvent]]:
+        with self._lock:
+            return self.jobs.get(job_id)
 
-class EventSignal:
-    """
-    Pub/sub bridge: worker thread → main event loop → WS subscribers.
+    def get_job(self, job_id: str) -> Optional[Job[TData, TEvent]]:
+        with self._lock:
+            record = self.jobs.get(job_id)
+            return record.job if record is not None else None
 
-    Subscribers wait on a per-job asyncio.Event; notify() schedules a
-    coroutine on the loop that sets it.  All accesses to _subs happen on
-    the loop thread (subscribe/unsubscribe are called from WS handlers).
-    """
+    def get_event(self, job_id: str) -> Event | None:
+        with self._lock:
+            record = self.jobs.get(job_id)
+            return record.cancel_event if record is not None else None
 
-    def __init__(self) -> None:
-        self._loop: Optional[asyncio.AbstractEventLoop] = None
-        self._subs: dict[str, set[asyncio.Event]] = {}
+    def is_cancelled(self, job_id: str) -> bool:
+        with self._lock:
+            record = self.jobs.get(job_id)
+            if record is None:
+                return False
+            return record.cancel_event.is_set()
 
-    def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
-        self._loop = loop
-
-    def notify(self, job_id: str) -> None:
-        loop = self._loop
-        if loop is None or loop.is_closed():
-            return
-        try:
-            asyncio.run_coroutine_threadsafe(self._notify(job_id), loop)
-        except RuntimeError:
-            pass
-
-    async def _notify(self, job_id: str) -> None:
-        for ev in list(self._subs.get(job_id, ())):
-            ev.set()
-
-    def subscribe(self, job_id: str) -> asyncio.Event:
-        ev = asyncio.Event()
-        self._subs.setdefault(job_id, set()).add(ev)
-        return ev
-
-    def unsubscribe(self, job_id: str, ev: asyncio.Event) -> None:
-        bucket = self._subs.get(job_id)
-        if bucket is not None:
-            bucket.discard(ev)
-            if not bucket:
-                self._subs.pop(job_id, None)
+    def job_exists(self, job_id: str) -> bool:
+        with self._lock:
+            return job_id in self.jobs

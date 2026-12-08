@@ -1,228 +1,187 @@
-from __future__ import annotations
-
 import asyncio
 import os
-import time
+import uuid
 from contextlib import asynccontextmanager
-from pathlib import Path
-from typing import Optional
+from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi import (
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    UploadFile,
+    status,
+    WebSocket,
+    Response,
+)
 from fastapi.staticfiles import StaticFiles
 
-from store import EventSignal, GenericJobStore, Job
-from video_processor import video_processor
-from worker import GenericRunner
+from broadcaster import Broadcaster
+from connection_manager import ConnectionManager
 from models import (
-    AnimeEvent,
-    CallbackMessage,
-    ProcessingStatus,
-    TERMINAL,
     VideoProcessingData,
+    CallbackMessage,
+    WebsocketSnapshotMessage,
+    WebsocketSnapshotListMessage,
+    JobUpdate,
 )
+from store import Store
+from utils import PROJECT_ROOT, build_processing_data, save_upload_file, SaveUploadFileResult, UPLOAD_DIR, OUTPUT_DIR
+from video_processor import video_processor
+from worker import Worker
 
-# FIXME: Make it cleaner
-BASE_DIR = Path(__file__).resolve().parent
-
-
-# ---------------------------------------------------------------------------
-# Specific glue: this is the ONLY place that knows about VideoProcessingArgs
-# and AnimeEvent.  Every generic piece above is parameterised.
-# ---------------------------------------------------------------------------
-def make_event(status: ProcessingStatus, data: Optional[CallbackMessage]) -> AnimeEvent:
-    return AnimeEvent(status=status, data=data)
-
-
-def progress_of(event: AnimeEvent) -> Optional[float]:
-    return event.data.progress if event.data else None
-
-
-def job_to_dict(job: Job) -> dict:
-    return {
-        "id": job.id,
-        "args": job.args,
-        "status": job.status.value,
-        "progress": job.progress,
-        "message": job.message,
-        "result": job.result,
-        "error": job.error,
-        "created_at": job.created_at,
-        "started_at": job.started_at,
-        "finished_at": job.finished_at,
-        "event_count": job.event_count,
-    }
-
-
-# ---------------------------------------------------------------------------
-# Wire generic infrastructure with the specific glue
-# ---------------------------------------------------------------------------
-job_signal = EventSignal()          # per-job subscribers
-global_signal = EventSignal()       # global subscribers (job list changes)
-
-
-def on_change(job_id: str) -> None:
-    job_signal.notify(job_id)
-    global_signal.notify("__global__")
-
-
-store = GenericJobStore[VideoProcessingData, AnimeEvent](
-    job_to_dict_fn=job_to_dict,
-    max_events_per_job=None,        # unbounded -> keep every event
-)
-runner = GenericRunner[VideoProcessingData, AnimeEvent](
-    store=store,
-    process_fn=video_processor,
-    make_event=make_event,
-    progress_of=progress_of,
-    on_event=on_change,
-    on_job_change=on_change,
+manager = ConnectionManager()
+broadcaster = Broadcaster[CallbackMessage](
+    manager, interval=0.1
+)  # <=10 ws msgs/sec per job
+store = Store[VideoProcessingData, CallbackMessage](broadcaster)
+worker = Worker[VideoProcessingData, CallbackMessage](
+    store, video_processor, broadcaster
 )
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    loop = asyncio.get_running_loop()
-    job_signal.bind_loop(loop)
-    global_signal.bind_loop(loop)
+    manager.bind_loop(asyncio.get_running_loop())
+    flush_task = asyncio.create_task(broadcaster.run())
     try:
         yield
     finally:
-        runner.shutdown()
+        flush_task.cancel()
+        try:
+            await flush_task
+        except asyncio.CancelledError:
+            pass
+        worker.shutdown()
 
 
-app = FastAPI(title="Generic Job Runner", lifespan=lifespan)
-app.mount("/static", StaticFiles(directory=os.path.join(BASE_DIR, "..", "..", "static")), name="static")
+app = FastAPI(title="Anime Undimmer API", lifespan=lifespan)
+
+app.frontend("/", directory=os.path.join(PROJECT_ROOT, "..", "frontend", 'dist', "client"))
+app.mount("/output", StaticFiles(directory=str(OUTPUT_DIR)), name="output")
+app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
 
 
-# ---------------------------------------------------------------------------
-# REST
-# ---------------------------------------------------------------------------
-@app.get("/")
-async def index():
-    return FileResponse(os.path.join(BASE_DIR, "..", "..", "static", "index.html"))
+@app.get("/hello")
+def index():
+    return {"message": "Hello World"}
 
 
 @app.get("/api/ping")
 async def ping():
+    """Proves the API stays responsive while a blocking job is running."""
     return {"pong": True}
 
 
 @app.get("/api/jobs")
 async def list_jobs():
-    return [store.to_dict(j) for j in store.all()]
+    return store.get_all()
+
+
+@app.get("/api/stats")
+async def stats():
+    jobs = store.get_all()
+    return {
+        "broadcaster": broadcaster.stats,
+        "jobs_total": len(jobs),
+        "jobs_running": sum(1 for j in jobs if j.status == "running"),
+    }
 
 
 @app.get("/api/jobs/{job_id}")
 async def get_job(job_id: str):
-    job = store.get(job_id)
+    job = store.get_job(job_id)
     if job is None:
-        raise HTTPException(404, "job not found")
-    return store.to_dict(job)
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "job not found")
+    return job
 
 
-@app.post("/api/jobs", status_code=201)
-async def create_job(body: VideoProcessingData):
-    job = store.create(body)
-    runner.submit(job.id)
-    return store.to_dict(job)
+@app.post("/api/jobs", status_code=status.HTTP_201_CREATED)
+async def create_job(input_file: Annotated[UploadFile, File(...)], body: Annotated[str, Form(...)], ) -> str:
+    result = save_upload_file(input_file)
+    job_id = store.create(build_processing_data(result.dest_path, result.thumbnail, body))
+
+    [store.update(job_id, JobUpdate(message)) for message in result.messages]
+    worker.submit(job_id)
+    return job_id
 
 
+@app.post("/api/jobs/easy")
+async def create_job_easy() -> str:
+    data = VideoProcessingData(
+        os.path.join(UPLOAD_DIR, "0a89a720-cd5d-46c3-8972-91a0a5622b53.mkv"), f"Hello World {uuid.uuid4()}",
+        True, None,
+        os.path.join(OUTPUT_DIR, "992c3440-e441-431e-82b1-9c476eb6214e_thumbnail.jpg"),
+        str(OUTPUT_DIR))
+    job_id = store.create(data)
+    worker.submit(job_id)
+    return job_id
+
+
+@app.patch("/api/jobs/{job_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def edit_job(job_id: str, body: Annotated[str, Form(...)],
+                   input_file: Annotated[UploadFile | None, File(...)] = None) -> Response:
+    record = store.get_record(job_id)
+    if record is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Job not found"
+        )
+
+    result: SaveUploadFileResult = SaveUploadFileResult(
+        record.job.data.input_file,
+        record.job.data.thumbnail, []) if input_file is None else save_upload_file(input_file)
+
+    if store.update_payload(job_id, build_processing_data(result.dest_path, result.thumbnail, body)) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Job not found"
+        )
+    [store.update(job_id, JobUpdate(message)) for message in result.messages]
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# TODO: Test Cancellation
 @app.post("/api/jobs/{job_id}/cancel")
 async def cancel_job(job_id: str):
-    job = store.get(job_id)
-    if job is None:
-        raise HTTPException(404, "job not found")
-    if job.status in TERMINAL:
-        return store.to_dict(job)
-    store.request_cancel(job_id)
-    if job.status == ProcessingStatus.QUEUED:
-        store.update(job_id, status=ProcessingStatus.CANCELLED,
-                     finished_at=time.time(), message="cancelled before start")
-    else:
-        store.update(job_id, status=ProcessingStatus.CANCELLING,
-                     message="cancelling")
-    return store.to_dict(job)
+    is_cancelled = store.cancel(job_id)
+    if not is_cancelled:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Job not found")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @app.delete("/api/jobs/{job_id}")
 async def delete_job(job_id: str):
-    if not store.delete(job_id):
-        raise HTTPException(404, "job not found")
-    return {"deleted": job_id}
+    is_deleted = store.delete(job_id)
+    if not is_deleted:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Job not found")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@app.get("/api/jobs/{job_id}/events")
-async def get_events(job_id: str, since: int = 0, limit: int = 1000):
-    if store.get(job_id) is None:
-        raise HTTPException(404, "job not found")
-    events = store.events_since(job_id, since, limit=limit)
-    return {
-        "events": [{"seq": s, "event": e} for s, e in events],
-        "next_since": events[-1][0] + 1 if events else since,
-    }
-
-
-# ---------------------------------------------------------------------------
-# WebSocket: per-job event stream.  Each frame is a raw AnimeEvent (the exact
-# shape from models.py).  Clients resume with ?since=N; reconnect is lossless
-# because the client tracks (since_param + events_received_this_session).
-# ---------------------------------------------------------------------------
-@app.websocket("/ws/jobs/{job_id}")
-async def ws_job(ws: WebSocket, job_id: str, since: int = 0):
-    await ws.accept()
-    sub = job_signal.subscribe(job_id)
-    last_seq = since - 1
-    try:
-        while True:
-            # Drain all events newer than last_seq
-            events = store.events_since(job_id, last_seq + 1)
-            for seq, event in events:
-                await ws.send_json(event)       # <- AnimeEvent
-                last_seq = seq
-
-            job = store.get(job_id)
-            if job is None:
-                break                                        # deleted
-            if job.status in TERMINAL and last_seq + 1 >= job.event_count:
-                break                                        # fully streamed
-
-            if not events:
-                try:
-                    await asyncio.wait_for(sub.wait(), timeout=5.0)
-                except asyncio.TimeoutError:
-                    pass
-                sub.clear()
-    except WebSocketDisconnect:
-        pass
-    finally:
-        job_signal.unsubscribe(job_id, sub)
-
-
-# ---------------------------------------------------------------------------
-# WebSocket: global job list.  Snapshot on connect, then a new snapshot each
-# time any job changes.  No per-tick events here (those are per-job only).
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
+# WebSockets
+# --------------------------------------------------------------------------
 @app.websocket("/ws/jobs")
-async def ws_global(ws: WebSocket):
-    await ws.accept()
-    sub = global_signal.subscribe("__global__")
+async def ws_all_jobs(ws: WebSocket):
+    """Full snapshot on connect, then every event for every job."""
+    await manager.connect_global(ws)
     try:
-        await ws.send_json({
-            "type": "snapshot",
-            "jobs": [store.to_dict(j) for j in store.all()],
-        })
+        await ConnectionManager.send_json(
+            ws, WebsocketSnapshotListMessage(store.get_all())
+        )
         while True:
-            try:
-                await asyncio.wait_for(sub.wait(), timeout=10.0)
-            except asyncio.TimeoutError:
-                pass
-            sub.clear()
-            await ws.send_json({
-                "type": "snapshot",
-                "jobs": [store.to_dict(j) for j in store.all()],
-            })
-    except WebSocketDisconnect:
-        pass
+            await ws.receive_text()  # client pings, we don't care
     finally:
-        global_signal.unsubscribe("__global__", sub)
+        manager.disconnect(ws)
+
+
+@app.websocket("/ws/jobs/{job_id}")
+async def ws_one_job(ws: WebSocket, job_id: str):
+    """Only events for this job id."""
+    await manager.connect_job(ws, job_id)
+    try:
+        await ConnectionManager.send_json(
+            ws, WebsocketSnapshotMessage(id=job_id, job=store.get_job(job_id))
+        )
+        while True:
+            await ws.receive_text()
+    finally:
+        manager.disconnect(ws, job_id)

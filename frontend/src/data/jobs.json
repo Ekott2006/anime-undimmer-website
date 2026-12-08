@@ -1,0 +1,122 @@
+[
+  {
+    "id": "JOB-A1B2C",
+    "title": "Q3 Marketing Overview",
+    "status": "COMPLETED",
+    "thumbnail": "https://placehold.co/600x400/4c8dff/e6edf3/png?text=Market+Q3&font=roboto"
+  },
+  {
+    "id": "JOB-D3E4F",
+    "title": "Company All-Hands Recording",
+    "status": "RUNNING",
+    "thumbnail": "https://placehold.co/600x400/e94560/e6edf3/png?text=All-Hands+Rec&font=roboto"
+  },
+  {
+    "id": "JOB-G5H6I",
+    "title": "Feature X Deep Dive Tutorial",
+    "status": "COMPLETED",
+    "thumbnail": "https://placehold.co/600x400/2ea043/e6edf3/png?text=Tutorial+FX&font=roboto"
+  },
+  {
+    "id": "JOB-J7K8L",
+    "title": "Unboxing: New Hardware",
+    "status": "QUEUED",
+    "thumbnail": "https://placehold.co/600x400/d29922/1f2632/png?text=Hardware+Box&font=roboto"
+  },
+  {
+    "id": "JOB-M9N0O",
+    "title": "Security Compliance Update",
+    "status": "COMPLETED",
+    "thumbnail": "https://placehold.co/600x400/4c8dff/e6edf3/png?text=Compliance&font=roboto"
+  },
+  {
+    "id": "JOB-P1Q2R",
+    "title": "Onboarding - Module 1",
+    "status": "CANCELLED",
+    "thumbnail": "https://placehold.co/600x400/8b949e/1f2632/png?text=Onboard+1&font=roboto"
+  },
+  {
+    "id": "JOB-S3T4U",
+    "title": "Dev Team Standup 11/01",
+    "status": "COMPLETED",
+    "thumbnail": "https://placehold.co/600x400/2ea043/e6edf3/png?text=Standup&font=roboto"
+  },
+  {
+    "id": "JOB-V5W6X",
+    "title": "External Workshop Recording",
+    "status": "FAILED",
+    "thumbnail": "https://placehold.co/600x400/f85149/e6edf3/png?text=Error+Workshop&font=roboto"
+  },
+  {
+    "id": "JOB-Y7Z8A",
+    "title": "Q4 Strategy Presentation",
+    "status": "RUNNING",
+    "thumbnail": "https://placehold.co/600x400/e94560/e6edf3/png?text=Q4+Strategy&font=roboto"
+  },
+  {
+    "id": "JOB-B9C0D",
+    "title": "UI/UX Design Sprint Review",
+    "status": "COMPLETED",
+    "thumbnail": "https://placehold.co/600x400/4c8dff/e6edf3/png?text=Design+Sprint&font=roboto"
+  },
+  {
+    "id": "JOB-E1F2G",
+    "title": "Data Pipeline Refactor",
+    "status": "COMPLETED",
+    "thumbnail": "https://placehold.co/600x400/2ea043/e6edf3/png?text=Data+Pipeline&font=roboto"
+  },
+  {
+    "id": "JOB-H3I4J",
+    "title": "Customer Testimonial - Acme Inc",
+    "status": "QUEUED",
+    "thumbnail": "https://placehold.co/600x400/d29922/1f2632/png?text=Testimonial&font=roboto"
+  },
+  {
+    "id": "JOB-K5L6M",
+    "title": "Sales Enablement Webinar",
+    "status": "COMPLETED",
+    "thumbnail": "https://placehold.co/600x400/4c8dff/e6edf3/png?text=Webinar+Sales&font=roboto"
+  },
+  {
+    "id": "JOB-N7O8P",
+    "title": "Legacy System Migration",
+    "status": "FAILED",
+    "thumbnail": "https://placehold.co/600x400/f85149/e6edf3/png?text=Error+Migrate&font=roboto"
+  },
+  {
+    "id": "JOB-Q9R0S",
+    "title": "HR Benefits Overview 2024",
+    "status": "COMPLETED",
+    "thumbnail": "https://placehold.co/600x400/4c8dff/e6edf3/png?text=HR+Benefits&font=roboto"
+  },
+  {
+    "id": "JOB-T1U2V",
+    "title": "Project Alpha Post-Mortem",
+    "status": "CANCELLING",
+    "thumbnail": "https://placehold.co/600x400/8b949e/1f2632/png?text=Alpha+PM&font=roboto"
+  },
+  {
+    "id": "JOB-W3X4Y",
+    "title": "AI Model Training Log",
+    "status": "RUNNING",
+    "thumbnail": "https://placehold.co/600x400/e94560/e6edf3/png?text=AI+Training&font=roboto"
+  },
+  {
+    "id": "JOB-Z5A6B",
+    "title": "Legal Briefing - Confidential",
+    "status": "COMPLETED",
+    "thumbnail": "https://placehold.co/600x400/4c8dff/e6edf3/png?text=Legal&font=roboto"
+  },
+  {
+    "id": "JOB-C7D8E",
+    "title": "Product Launch Event Video",
+    "status": "QUEUED",
+    "thumbnail": "https://placehold.co/600x400/d29922/1f2632/png?text=Launch+Event&font=roboto"
+  },
+  {
+    "id": "JOB-F9G0H",
+    "title": "Internal Podcast - Ep 12",
+    "status": "COMPLETED",
+    "thumbnail": "https://placehold.co/600x400/4c8dff/e6edf3/png?text=Podcast+E12&font=roboto"
+  }
+]

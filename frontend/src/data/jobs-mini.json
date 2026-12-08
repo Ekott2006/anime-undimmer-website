@@ -1,0 +1,26 @@
+[
+  {
+    "id": "JOB-S3T4U",
+    "title": "Dev Team Standup 11/01",
+    "status": "COMPLETED",
+    "thumbnail": "https://placehold.co/600x400/2ea043/e6edf3/png?text=Standup&font=roboto"
+  },
+  {
+    "id": "JOB-V5W6X",
+    "title": "External Workshop Recording",
+    "status": "FAILED",
+    "thumbnail": "https://placehold.co/600x400/f85149/e6edf3/png?text=Error+Workshop&font=roboto"
+  },
+  {
+    "id": "JOB-Y7Z8A",
+    "title": "Q4 Strategy Presentation",
+    "status": "RUNNING",
+    "thumbnail": "https://placehold.co/600x400/e94560/e6edf3/png?text=Q4+Strategy&font=roboto"
+  },
+  {
+    "id": "JOB-B9C0D",
+    "title": "UI/UX Design Sprint Review",
+    "status": "COMPLETED",
+    "thumbnail": "https://placehold.co/600x400/4c8dff/e6edf3/png?text=Design+Sprint&font=roboto"
+  }
+]

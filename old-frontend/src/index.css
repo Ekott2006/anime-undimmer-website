@@ -1,0 +1,25 @@
+/* app.css */
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #0e1116;
+  --color-panel: #161b22;
+  --color-card: #12171e;
+  --color-input: #0b0f14;
+  --color-btn: #1f2632;
+  --color-line: #263041;
+  --color-text: #e6edf3;
+  --color-muted: #8b949e;
+  --color-accent: #4c8dff;
+  --color-ok: #2ea043;
+  --color-warn: #d29922;
+  --color-bad: #f85149;
+
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  body {
+    @apply m-0 bg-bg font-mono text-sm/normal text-text antialiased;
+  }
+}

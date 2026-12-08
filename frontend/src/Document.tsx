@@ -13,10 +13,10 @@ export default function Document(props: ParentProps) {
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <link rel="icon" href="/favicon.ico" />
-        <title>Solid App</title>
+        <title>Anime Undimmer Website</title>
         <HydrationScript />
       </head>
-      <body>{props.children}</body>
+      <body class="text-center font-sans dark">{props.children}</body>
     </html>
   );
 }

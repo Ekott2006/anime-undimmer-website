@@ -44,7 +44,7 @@ class FfmpegHelper:
         result = subprocess.run(cmd)
         return result.returncode == 0
 
-    def _generate_manual(self, output_file: str, seek_time: int = 10) -> bool:
+    def _generate_manual(self, output_file: str, seek_time: int = 1) -> bool:
         cmd = [
             "ffmpeg",
             "-v",
@@ -84,4 +84,4 @@ class FfmpegHelper:
             cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
         )
         title = result.stdout.strip()
-        return title if title  else None
+        return title if title else None

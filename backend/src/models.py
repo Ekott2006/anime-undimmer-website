@@ -1,8 +1,15 @@
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from enum import Enum
-from typing import Literal, Optional, Union, Callable, Awaitable
+from typing import Literal, Optional, Union, Callable, Awaitable, TypedDict, Self
 
 from dataclasses_json import DataClassJsonMixin
+
+from fastapi import UploadFile
+from pydantic import BaseModel, Field, model_validator
+
+ONE_DAY_IN_SECONDS = 24 * 60 * 60  # 86,400 seconds (24 hours)
+
 
 @dataclass
 class ProgressMessage(DataClassJsonMixin):
@@ -31,7 +38,7 @@ class ErrorMessage(DataClassJsonMixin):
 
 
 CallbackMessage = Union[BasicMessage, ProgressMessage, DownloadMessage, ErrorMessage]
-Callback = Optional[Callable[[CallbackMessage], None]]
+CustomCallback = Optional[Callable[[CallbackMessage], None]]
 
 
 class ProcessingStatus(str, Enum):
@@ -43,30 +50,103 @@ class ProcessingStatus(str, Enum):
     FAILED = "failed"
 
 
-TERMINAL = frozenset(
-    {ProcessingStatus.COMPLETED, ProcessingStatus.FAILED, ProcessingStatus.CANCELLED}
-)
+#
+# TERMINAL = frozenset(
+#     {ProcessingStatus.COMPLETED, ProcessingStatus.FAILED, ProcessingStatus.CANCELLED}
+# )
+
+
+@dataclass
+class VideoProcessingBaseModel(DataClassJsonMixin):
+    input_file: str
+    output_file: str
+    only_plot: bool
+    custom_scene: Optional[tuple[int, int, float | None]]
+    thumbnail: str
+    output_dir: str
 
 
 # FIXME: Rename this class
 @dataclass
-class VideoProcessingData(DataClassJsonMixin):
-    input_file: str
-    thumbnail: Optional[str] = None
-    output_file: Optional[str] = None
-    only_plot: bool = False
-    custom_scene: Optional[list[str]] = None
+class VideoProcessingData(VideoProcessingBaseModel):
+    pass
+
 
 @dataclass
-class VideoProcessingArgs(DataClassJsonMixin):
-    input_file: str
-    output_file: str
-    output_dir: str
-    only_plot: bool
-    custom_scene: Optional[list[str]] = None
-
+class VideoProcessingArgs(VideoProcessingBaseModel):
+    pass
 
 @dataclass
 class AnimeEvent(DataClassJsonMixin):
     status: ProcessingStatus
     data: Optional[CallbackMessage] = None
+
+
+@dataclass
+class Job[TData, TEvent](DataClassJsonMixin):
+    id: str
+    data: TData
+    events: list[TEvent] = field(default_factory=list)
+    status: ProcessingStatus = ProcessingStatus.QUEUED
+    created_at: float = field(default_factory=time.time)
+    started_at: Optional[float] = None
+    finished_at: Optional[float] = None
+
+
+@dataclass
+class JobUpdate[TEvent](DataClassJsonMixin):
+    event: Optional[TEvent] = None
+    status: Optional[ProcessingStatus] = None
+    started_at: Optional[float] = None
+    finished_at: Optional[float] = None
+
+
+@dataclass
+class WebsocketSnapshotMessage[TData](DataClassJsonMixin):
+    id: str
+    job: TData
+    type: Literal["snapshot"] = "snapshot"
+
+
+@dataclass
+class WebsocketSnapshotListMessage[TData](DataClassJsonMixin):
+    jobs: list[TData]
+    type: Literal["snapshots"] = "snapshots"
+
+
+@dataclass
+class WebsocketEventsMessage[TData](DataClassJsonMixin):
+    events: list[TData]
+    type: Literal["events"] = "events"
+
+
+type WebsocketMessage[TData] = (
+    WebsocketSnapshotMessage[TData]
+    | WebsocketSnapshotListMessage[TData]
+    | WebsocketEventsMessage[TData]
+)
+
+
+class JobUpsertRequest(BaseModel):
+    output_filename: str = Field(..., min_length=3, max_length=255)
+    only_plot: bool
+    custom_scene_start_sec: Optional[int] = Field(
+        default=None, ge=0, le=ONE_DAY_IN_SECONDS
+    )
+    custom_scene_end_sec: Optional[int] = Field(
+        default=None, ge=0, le=ONE_DAY_IN_SECONDS
+    )
+    custom_scene_factor: Optional[float] = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def validate_scene_range(self) -> Self:
+        if self.custom_scene_end_sec is None:
+            return self
+
+        self.custom_scene_start_sec: int = self.custom_scene_start_sec or 0
+        if self.custom_scene_end_sec <= self.custom_scene_start_sec:
+            raise ValueError(
+                "Custom Scene End Scene must be greater than Custom Scene Start Scene (default 0)"
+            )
+
+        return self

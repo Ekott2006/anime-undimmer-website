@@ -1,134 +1,119 @@
-import { createSignal, type Component } from "solid-js";
-import { VideoProcessingArgs } from "../types";
-import { api } from "../api";
+import { createForm, Form, reset, type SubmitHandler } from "@formisch/solid/v2";
+import { createJobApiJobsPost, createJobEasyApiJobsEasyPost } from "~/api";
+import { httpErrorToast } from "~/components/error-handling";
+import { FieldInput } from "./form/custom-field";
+import { JobSchema } from "./form/job-schema";
+import { Button } from "./ui/button";
+import { toast } from "./ui/toast";
+import { onSettled } from "solid-js";
 
+export default function JobForm() {
+  const jobForm = createForm({
+    schema: JobSchema,
+    initialInput: {
+      only_plot: false,
+    },
+  });
 
-const DEFAULTS: VideoProcessingArgs = {
-  input_file: "demo.mp4",
-  thumbnail: null,
-  output_file: "out.mp4",
-  output_dir: "./out",
-  modal: false,
-  only_plot: false,
-  custom_scene: null,
-};
+  const handleSubmit: SubmitHandler<typeof JobSchema> = async (output) => {
+    const input_file = output.input_file
+    const body = {
+      output_filename: output.output_filename,
+      only_plot: output.only_plot,
+      custom_scene_start_sec: output.custom_scene_start_sec,
+      custom_scene_end_sec: output.custom_scene_end_sec,
+      custom_scene_factor: output.custom_scene_factor,
+    };
 
-const LABEL = "block mb-2.5 text-xs text-muted";
-const INPUT =
-  "mt-1 w-full rounded-lg border border-line bg-panel-3 px-2.5 py-2 text-fg";
-const BTN =
-  "cursor-pointer rounded-lg border border-line bg-panel-4 px-3 py-1.5 text-fg " +
-  "transition-colors hover:border-accent disabled:cursor-not-allowed disabled:opacity-40";
-
-export const JobForm: Component = () => {
-  const [form, setForm] = createSignal<VideoProcessingArgs>({ ...DEFAULTS });
-  const [submitting, setSubmitting] = createSignal(false);
-  const [error, setError] = createSignal<string | null>(null);
-
-  const submit = async (e: SubmitEvent) => {
-    e.preventDefault();
-    setError(null);
-    setSubmitting(true);
-    try {
-      await api.createJob(form());
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setSubmitting(false);
+    const { error } = await createJobApiJobsPost({ body: { input_file, body: JSON.stringify(body) } });
+    if (error) {
+      httpErrorToast({ error })
+      return;
     }
+
+    toast.success("Job Created Successfully")
+    reset(jobForm);
   };
 
-  const set = <K extends keyof VideoProcessingArgs>(
-    key: K,
-    value: VideoProcessingArgs[K],
-  ) => setForm((prev) => ({ ...prev, [key]: value }));
+  const handleClick = async () => {
+    for (let index = 0; index < 5; index++) {
+      const { error } = await createJobEasyApiJobsEasyPost();
+      if (error) {
+        httpErrorToast({ error })
+        return;
+      }
+
+      toast.success("Job Created Successfully")
+    }
+  }
+
 
   return (
-    <section class="rounded-[10px] border border-line bg-panel p-3.5">
-      <h2 class="mb-3 text-xs font-semibold uppercase tracking-wider text-muted">
-        New job
-      </h2>
-      <form onSubmit={submit}>
-        <label class={LABEL}>
-          Input file
-          <input
-            class={INPUT}
-            value={form().input_file}
-            onInput={(e) => set("input_file", e.currentTarget.value)}
-            required
-          />
-        </label>
+    <Form of={jobForm} class="space-y-5" onSubmit={handleSubmit}>
+      <FieldInput
+        of={jobForm}
+        path={["input_file"]}
+        label="Input File"
+        type="file"
+        accept=".mkv"
+        required
+      />
 
-        <label class={LABEL}>
-          Thumbnail (optional)
-          <input
-            class={INPUT}
-            value={form().thumbnail ?? ""}
-            onInput={(e) => set("thumbnail", e.currentTarget.value || null)}
-          />
-        </label>
+      <FieldInput
+        of={jobForm}
+        path={["output_filename"]}
+        label="Output File Name"
+        type="text"
+        minlength="1"
+        maxlength="255"
+        required
+      />
 
-        <label class={LABEL}>
-          Output file
-          <input
-            class={INPUT}
-            value={form().output_file ?? ""}
-            onInput={(e) => set("output_file", e.currentTarget.value || null)}
-          />
-        </label>
+      <FieldInput
+        of={jobForm}
+        path={["only_plot"]}
+        orientation="horizontal"
+        label="Only Plot"
+        kind="checkbox"
+      />
 
-        <label class={LABEL}>
-          Output dir
-          <input
-            class={INPUT}
-            value={form().output_dir ?? ""}
-            onInput={(e) => set("output_dir", e.currentTarget.value)}
-          />
-        </label>
+      <div class="grid grid-cols-3 gap-4">
+        <p class="col-span-3">Custom Scene</p>
 
-        <label class={LABEL}>
-          Custom scenes (comma-separated)
-          <input
-            class={INPUT}
-            value={(form().custom_scene ?? []).join(",")}
-            onInput={(e) => {
-              const v = e.currentTarget.value.trim();
-              set("custom_scene", v ? v.split(",").map((s) => s.trim()) : null);
-            }}
-          />
-        </label>
+        <FieldInput
+          of={jobForm}
+          path={["custom_scene_start_sec"]}
+          label="Start (sec)"
+          type="number"
+          min="0"
+          max="86400"
+          step="1"
+        />
 
-        <div class="mb-3 flex gap-4">
-          <label class="inline-flex items-center gap-1.5 text-xs text-fg">
-            <input
-              type="checkbox"
-              class="accent-accent"
-              checked={!!form().modal}
-              onChange={(e) => set("modal", e.currentTarget.checked)}
-            />
-            modal
-          </label>
-          <label class="inline-flex items-center gap-1.5 text-xs text-fg">
-            <input
-              type="checkbox"
-              class="accent-accent"
-              checked={!!form().only_plot}
-              onChange={(e) => set("only_plot", e.currentTarget.checked)}
-            />
-            only_plot
-          </label>
-        </div>
+        <FieldInput
+          of={jobForm}
+          path={["custom_scene_end_sec"]}
+          label="End (sec)"
+          type="number"
+          min="0"
+          max="86400"
+          step="1"
+        />
 
-        <button
-          type="submit"
-          disabled={submitting()}
-          class="w-full rounded-lg border border-accent bg-accent px-3 py-2.5 text-white transition-colors hover:bg-accent/90 disabled:opacity-40"
-        >
-          {submitting() ? "Queueing…" : "Create & queue"}
-        </button>
+        <FieldInput
+          of={jobForm}
+          path={["custom_scene_factor"]}
+          label="Factor"
+          type="number"
+          min="0.000001"
+          step="any"
+        />
+      </div>
 
-        {error() && <p class="mt-2 text-xs text-bad">{error()}</p>}
-      </form>
-    </section>
+      <Button type="submit" class="w-full">
+        Submit
+      </Button>
+      <Button type="button" class="w-full" variant={"outline"} onClick={handleClick}>Submit Easy</Button>
+    </Form>
   );
-};
+}

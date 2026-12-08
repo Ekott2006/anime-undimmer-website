@@ -1,12 +1,19 @@
 import subprocess
 from typing import Optional
 
-from models import ProgressMessage, BasicMessage, ErrorMessage, DownloadMessage, Callback, CallbackMessage
+from models import (
+    ProgressMessage,
+    BasicMessage,
+    ErrorMessage,
+    DownloadMessage,
+    CustomCallback,
+    CallbackMessage,
+)
 
 
 class Notifier:
-    def __init__(self, callback: Optional[Callback] = None) -> None:
-        self._callback: Callback = callback or (lambda _: None)
+    def __init__(self, callback: Optional[CustomCallback] = None) -> None:
+        self._callback: CustomCallback = callback or (lambda _: None)
 
     def _emit(self, message: CallbackMessage) -> None:
         if self._callback is not None:
