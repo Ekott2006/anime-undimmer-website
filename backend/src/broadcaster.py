@@ -64,3 +64,5 @@ class Broadcaster[TEvent]:
                     continue
                 await self._manager.broadcast(WebsocketEventsMessage(events))
                 self._flushed += 1
+
+            self._states = {}

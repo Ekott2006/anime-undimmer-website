@@ -1,5 +1,4 @@
 import concurrent.futures
-import concurrent.futures
 import itertools
 import os
 import pickle
@@ -7,8 +6,7 @@ import shutil
 import subprocess
 import threading
 import time
-from pathlib import Path
-from typing import List, Tuple, Generator, Optional
+from collections.abc import Generator
 from uuid import uuid4
 
 import matplotlib.pyplot as plt
@@ -21,10 +19,9 @@ from moviepy import VideoFileClip
 from custom_logger import CustomLogger
 from ffmpeg_helper import FfmpegHelper
 from models import (
+    CustomCallback,
     VideoProcessingArgs,
     VideoProcessingData,
-    BasicMessage,
-    CustomCallback,
 )
 from notifier import Notifier
 
@@ -32,9 +29,9 @@ from notifier import Notifier
 class FrameProcessor:
     @staticmethod
     def multiply_colors(
-            frame: np.ndarray,
-            dimmed_scenes: List[Tuple[int, int, float]],
-            current_frame: int,
+        frame: np.ndarray,
+        dimmed_scenes: list[tuple[int, int, float]],
+        current_frame: int,
     ) -> np.ndarray:
         for start, end, factor in dimmed_scenes:
             if start <= current_frame < end:
@@ -52,8 +49,8 @@ class FrameProcessor:
 
     @staticmethod
     def process_frame(
-            frame: np.ndarray, prev_frame: Optional[np.ndarray]
-    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, float]:
+        frame: np.ndarray, prev_frame: np.ndarray | None
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
         max_frame = np.max(frame, axis=(0, 1))
         avg_frame = np.mean(frame, axis=(0, 1))
         max_no_outliers_frame = (
@@ -70,8 +67,8 @@ class FrameProcessor:
 
     @staticmethod
     def process_frame_parallel(
-            frame: np.ndarray, prev_frame: Optional[np.ndarray]
-    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, float]:
+        frame: np.ndarray, prev_frame: np.ndarray | None
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
         with concurrent.futures.ThreadPoolExecutor() as executor:
             max_frame = executor.submit(np.max, frame, axis=(0, 1)).result()
             avg_frame = executor.submit(np.mean, frame, axis=(0, 1)).result()
@@ -88,8 +85,8 @@ class FrameProcessor:
 
     @staticmethod
     def process_clip_parallel(
-            notifier: Notifier, clip: VideoFileClip
-    ) -> Tuple[List[np.ndarray], List[np.ndarray], List[np.ndarray], List[float]]:
+        notifier: Notifier, clip: VideoFileClip
+    ) -> tuple[list[np.ndarray], list[np.ndarray], list[np.ndarray], list[float]]:
         cores = psutil.cpu_count(logical=False)
         batch_size = 8
 
@@ -126,8 +123,8 @@ class FrameProcessor:
 
     @staticmethod
     def frame_generator(
-            clip: VideoFileClip, start: int, end: int
-    ) -> Generator[np.ndarray, None, None]:
+        clip: VideoFileClip, start: int, end: int
+    ) -> Generator[np.ndarray]:
         start_frame = int(start)
         end_frame = int(end)
         for i, frame in enumerate(clip.iter_frames()):
@@ -140,7 +137,7 @@ class FrameProcessor:
 
 class StatisticsCalculator:
     @staticmethod
-    def calculate_mean_without_outliers(values: List[np.ndarray]) -> float:
+    def calculate_mean_without_outliers(values: list[np.ndarray]) -> float:
         q75, q25 = np.percentile(values, [75, 25])
         iqr = q75 - q25
         threshold_values = [
@@ -150,11 +147,11 @@ class StatisticsCalculator:
 
     @staticmethod
     def calculate_fn_per_frame_group(
-            max_values: List[np.ndarray], fn=np.max, frames: int = 6
-    ) -> List[np.ndarray]:
+        max_values: list[np.ndarray], fn=np.max, frames: int = 6
+    ) -> list[np.ndarray]:
         fn_over_frame_group = []
         for i in range(0, len(max_values), frames):
-            frames_to_average = max_values[i: i + 6]
+            frames_to_average = max_values[i : i + 6]
             max_frame = fn(frames_to_average, axis=0)
             fn_over_frame_group.append(max_frame)
         return fn_over_frame_group
@@ -163,10 +160,10 @@ class StatisticsCalculator:
 class EpilepsyAnalyzer:
     @staticmethod
     def calculate_epilepsy_risk(
-            notifier: Notifier,
-            range_avg_values: List[np.ndarray],
-            range_diff_values: List[float],
-            dim_multiplier: float,
+        notifier: Notifier,
+        range_avg_values: list[np.ndarray],
+        range_diff_values: list[float],
+        dim_multiplier: float,
     ) -> bool:
         abs_sum_diffs = range_diff_values
         abs_luminescance = np.mean(range_avg_values, axis=1)
@@ -184,16 +181,16 @@ class EpilepsyAnalyzer:
         flash_count_below_160 = np.sum(
             (abs_sum_diffs > 20)
             & (
-                    (np.array(abs_luminescance[:-1]) < 160)
-                    | (np.array(abs_luminescance[1:]) < 160)
+                (np.array(abs_luminescance[:-1]) < 160)
+                | (np.array(abs_luminescance[1:]) < 160)
             )
         )
         dimmed_160 = 160 / dim_multiplier
         flash_count_below_160_corrected = np.sum(
             (abs_sum_diffs > (20 / dim_multiplier))
             & (
-                    (np.array(abs_luminescance[:-1]) < dimmed_160)
-                    | (np.array(abs_luminescance[1:]) < dimmed_160)
+                (np.array(abs_luminescance[:-1]) < dimmed_160)
+                | (np.array(abs_luminescance[1:]) < dimmed_160)
             )
         )
         risk_mean = np.mean(abs_sum_diffs)
@@ -237,8 +234,8 @@ class TimeConverter:
 class CacheManager:
     @staticmethod
     def load_values(
-            notifier: Notifier, input_file: str, clip: VideoFileClip
-    ) -> Tuple[List[np.ndarray], List[np.ndarray], List[np.ndarray], List[float]]:
+        notifier: Notifier, input_file: str, clip: VideoFileClip
+    ) -> tuple[list[np.ndarray], list[np.ndarray], list[np.ndarray], list[float]]:
         notifier.basic("Starting analysis...")
 
         cache_file = f"{input_file}_max_avg_and_diff_values.pkl"
@@ -273,14 +270,14 @@ class CacheManager:
 class PlotManager:
     @staticmethod
     def plot_values(
-            notifier: Notifier,
-            output_dir: str,
-            max_values_per_n_frames: List[np.ndarray],
-            avg_values_per_n_frames: List[np.ndarray],
-            max_no_outliers_values_per_n_frames: List[np.ndarray],
-            group_size: int = 6,
+        notifier: Notifier,
+        output_file: str,
+        max_values_per_n_frames: list[np.ndarray],
+        avg_values_per_n_frames: list[np.ndarray],
+        max_no_outliers_values_per_n_frames: list[np.ndarray],
+        group_size: int = 6,
     ) -> None:
-        output_file = os.path.join(output_dir, f"{uuid4().hex}_plot_values.png")
+        plot_filename = output_file.replace(".mkv", "_dimmed_scenes_plot.png")
         plt.plot(
             [x * group_size / 24 for x in range(len(max_values_per_n_frames))],
             [np.max(val) for val in max_values_per_n_frames],
@@ -302,15 +299,15 @@ class PlotManager:
         plt.title("Max, max no outliers, and avg frame value per quarter second")
         plt.legend()
 
-        plt.savefig(output_file)
-        notifier.download(output_file)
+        plt.savefig(plot_filename)
+        notifier.download(plot_filename)
         # plt.show()
 
     @staticmethod
     def plot_dimmed_scenes(
-            notifier: Notifier,
-            dimmed_scenes_timestamps: List[Tuple[str, str, str]],
-            filename: str,
+        notifier: Notifier,
+        dimmed_scenes_timestamps: list[tuple[str, str, str]],
+        filename: str,
     ) -> None:
         start_times = [start for start, _, _ in dimmed_scenes_timestamps]
         end_times = [end for _, end, _ in dimmed_scenes_timestamps]
@@ -352,8 +349,8 @@ class PlotManager:
 class SceneAnalyzer:
     @staticmethod
     def find_dark_and_dimmed_ranges(
-            notifier: Notifier, max_values: List[np.ndarray], threshold: float
-    ) -> List[Tuple[int, int]]:
+        notifier: Notifier, max_values: list[np.ndarray], threshold: float
+    ) -> list[tuple[int, int]]:
         start_timer = time.time()
         dark_and_dimmed_ranges = []
         count = 0
@@ -377,17 +374,17 @@ class SceneAnalyzer:
 
     @staticmethod
     def filter_and_print_range_characteristics(
-            notifier: Notifier,
-            max_values: List[np.ndarray],
-            avg_values: List[np.ndarray],
-            diff_values: List[float],
-            dark_and_dimmed_ranges: List[Tuple[int, int]],
-    ) -> List[Tuple[int, int, float]]:
+        notifier: Notifier,
+        max_values: list[np.ndarray],
+        avg_values: list[np.ndarray],
+        diff_values: list[float],
+        dark_and_dimmed_ranges: list[tuple[int, int]],
+    ) -> list[tuple[int, int, float]]:
         dimmed_ranges = []
         for start, end in dark_and_dimmed_ranges:
-            range_max_values = max_values[int(start): int(end)]
-            range_avg_values = avg_values[int(start): int(end)]
-            range_diff_values = diff_values[int(start + 1): int(end)]
+            range_max_values = max_values[int(start) : int(end)]
+            range_avg_values = avg_values[int(start) : int(end)]
+            range_diff_values = diff_values[int(start + 1) : int(end)]
             result = SceneAnalyzer.get_and_print_single_range_characteristics(
                 notifier,
                 start,
@@ -402,13 +399,13 @@ class SceneAnalyzer:
 
     @staticmethod
     def get_and_print_single_range_characteristics(
-            notifier: Notifier,
-            start: int,
-            end: int,
-            range_max_values: List[np.ndarray],
-            range_avg_values: List[np.ndarray],
-            range_diff_values: List[float],
-    ) -> Optional[Tuple[int, int, float]]:
+        notifier: Notifier,
+        start: int,
+        end: int,
+        range_max_values: list[np.ndarray],
+        range_avg_values: list[np.ndarray],
+        range_diff_values: list[float],
+    ) -> tuple[int, int, float] | None:
         notifier.basic(
             f"Possible dark or dimmed time range: {TimeConverter.frame_to_time(start)} - {TimeConverter.frame_to_time(end)} minutes"
         )
@@ -449,12 +446,12 @@ class SceneAnalyzer:
 
     @staticmethod
     def get_dimmed_scenes(
-            notifier: Notifier,
-            output_dir: str,
-            input_file: str,
-            show_plot: bool,
-            threshold: float,
-    ) -> List[Tuple[int, int, float]]:
+        notifier: Notifier,
+        output_file: str,
+        input_file: str,
+        show_plot: bool,
+        threshold: float,
+    ) -> list[tuple[int, int, float]]:
         clip = VideoFileClip(input_file)
         max_values, max_no_outliers_values, avg_values, diff_values = (
             CacheManager.load_values(notifier, input_file, clip)
@@ -475,7 +472,7 @@ class SceneAnalyzer:
         if show_plot:
             PlotManager.plot_values(
                 notifier=notifier,
-                output_dir=output_dir,
+                output_file=output_file,
                 max_values_per_n_frames=max_values_per_n_frames,
                 avg_values_per_n_frames=avg_values_per_n_frames,
                 max_no_outliers_values_per_n_frames=max_no_outliers_values_values_per_n_frames,
@@ -494,13 +491,13 @@ class SceneAnalyzer:
 
     @staticmethod
     def get_dim_factor(
-            notifier: Notifier, input_file: str, start: int, end: int
+        notifier: Notifier, input_file: str, start: int, end: int
     ) -> float:
         clip = VideoFileClip(input_file)
         max_values, max_no_outliers_values, avg_values, diff_values = (
             CacheManager.load_values(notifier, input_file, clip)
         )
-        range_values = max_values[int(start): int(end)]
+        range_values = max_values[int(start) : int(end)]
         avg_value = np.mean([np.max(val) for val in range_values])
         dim_factor = 256 / avg_value
         SceneAnalyzer.filter_and_print_range_characteristics(
@@ -511,8 +508,8 @@ class SceneAnalyzer:
 
     @staticmethod
     def get_all_dimmed_scenes(
-            notifier: Notifier, output_dir: str, input_file: str, show_plot: bool
-    ) -> List[Tuple[int, int, float]]:
+        notifier: Notifier, output_file: str, input_file: str, show_plot: bool
+    ) -> list[tuple[int, int, float]]:
         thresholds = [150, 190, 230]
         dimmed_scenes = []
         thresholds.sort()
@@ -522,7 +519,7 @@ class SceneAnalyzer:
             )
             dimmed_scenes.extend(
                 SceneAnalyzer.get_dimmed_scenes(
-                    notifier, output_dir, input_file, show_plot, threshold
+                    notifier, output_file, input_file, show_plot, threshold
                 )
             )
         return dimmed_scenes
@@ -531,10 +528,10 @@ class SceneAnalyzer:
 class VideoProcessor:
     @staticmethod
     def process_video(
-            notifier: Notifier,
-            input_file: str,
-            output_file: str,
-            dimmed_scenes: List[Tuple[int, int, float]],
+        notifier: Notifier,
+        input_file: str,
+        output_file: str,
+        dimmed_scenes: list[tuple[int, int, float]],
     ) -> None:
         logger = CustomLogger(notifier=notifier)
         clip: VideoFileClip = VideoFileClip(input_file)
@@ -543,20 +540,22 @@ class VideoProcessor:
                 gf(t), dimmed_scenes, int(t * clip.fps)
             )
         )
+        print("OUTPUT FILE: ", output_file)
         clip.write_videofile(
             output_file, codec="libx264", audio_codec="aac", threads=4, logger=logger
         )
 
     @staticmethod
     def copy_subtitles(
-            notifier: Notifier, input_video_file: str, output_video_file: str
+        notifier: Notifier, input_video_file: str, output_file: str
     ) -> None:
-        output_file = f"{output_video_file}_{uuid4()}.mkv"
         subtitle_file = (
-                output_file.rsplit(".", 1)[0]
-                + "_subtitled."
-                + output_file.rsplit(".", 1)[1]
+            output_file.rsplit(".", 1)[0]
+            + "_subtitled."
+            + output_file.rsplit(".", 1)[1]
         )
+
+        print("SUBTITLED FILE: ", subtitle_file)
 
         try:
             command = [
@@ -579,8 +578,19 @@ class VideoProcessor:
                 subtitle_file,
             ]
 
+
             # subprocess.run(command, check=True)
-            notifier.stream_ffmpeg(command)
+            returncode = notifier.stream_ffmpeg(command)
+            if returncode != 0:
+                notifier.basic(f"FFmpeg subtitle copy exited with code {returncode}; keeping original output.")
+                return
+
+            if not os.path.exists(subtitle_file):
+                notifier.basic("No subtitled file was produced; keeping original output.")
+                return
+
+            shutil.move(subtitle_file, output_file)
+            notifier.basic("Subtitles added successfully, video and audio preserved.")
 
             shutil.move(subtitle_file, output_file)
             notifier.basic("Subtitles added successfully, video and audio preserved.")
@@ -589,16 +599,18 @@ class VideoProcessor:
 
 
 def process_input(notifier: Notifier, args: VideoProcessingArgs) -> None:
+    output_file = os.path.join(args.output_dir, f"{args.output_file}_{uuid4()}.mkv")
     if args.only_plot:
         SceneAnalyzer.get_dimmed_scenes(
-            notifier, args.output_dir, args.input_file, args.only_plot, 0
+            notifier, output_file, args.input_file, args.only_plot, 0
         )
     else:
         if args.custom_scene:
             start, end, factor = args.custom_scene
-            start, end = TimeConverter.time_to_frame(
-                str(start)
-            ), TimeConverter.time_to_frame(str(end))
+            start, end = (
+                TimeConverter.time_to_frame(str(start)),
+                TimeConverter.time_to_frame(str(end)),
+            )
             factor = (
                 float(str(factor))
                 if float(str(factor)) > 0.0
@@ -614,7 +626,7 @@ def process_input(notifier: Notifier, args: VideoProcessingArgs) -> None:
             (
                 TimeConverter.frame_to_time(start),
                 TimeConverter.frame_to_time(end),
-                "{:.2f}".format(factor),
+                f"{factor:.2f}",
             )
             for start, end, factor in dimmed_scenes
         ]
@@ -622,30 +634,30 @@ def process_input(notifier: Notifier, args: VideoProcessingArgs) -> None:
             f"Dimmed scenes (start time, stop time, dim factor): {dimmed_scenes_timestamps}"
         )
 
-        plot_filename = args.output_file.replace(".mkv", "_dimmed_scenes_plot.png")
+        plot_filename = output_file.replace(".mkv", "_dimmed_scenes_plot.png")
         PlotManager.plot_dimmed_scenes(
             notifier, dimmed_scenes_timestamps, plot_filename
         )
         VideoProcessor.process_video(
-            notifier, args.input_file, args.output_file, dimmed_scenes
+            notifier, args.input_file, output_file, dimmed_scenes
         )
-        VideoProcessor.copy_subtitles(notifier, args.input_file, args.output_file)
-        notifier.download(args.output_file)
+        VideoProcessor.copy_subtitles(notifier, args.input_file, output_file)
+        notifier.download(output_file)
 
     # FIXME: Handle Cancellation and Emit
 
 
 def video_processor(
-        callback: CustomCallback,
-        cancel_event: threading.Event | None,
-        args: VideoProcessingData,
+    callback: CustomCallback,
+    cancel_event: threading.Event | None,
+    args: VideoProcessingData,
 ) -> None:
     _, file_extension = os.path.splitext(args.input_file)
     notifier = Notifier(callback)
     notifier.basic(f"Processing {args.input_file}")
 
     ffmpeg_helper = FfmpegHelper(args.input_file, notifier)
-    output_file = (args.output_file or ffmpeg_helper.get_video_title() + file_extension)
+    output_file = args.output_file or ffmpeg_helper.get_video_title() + file_extension
 
     args = VideoProcessingArgs(
         input_file=args.input_file,
@@ -653,7 +665,7 @@ def video_processor(
         output_dir=args.output_dir,
         only_plot=args.only_plot,
         custom_scene=args.custom_scene,
-        thumbnail=args.thumbnail
+        thumbnail=args.thumbnail,
     )
 
     process_input(notifier=notifier, args=args)

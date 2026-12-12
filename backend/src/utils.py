@@ -78,7 +78,7 @@ def build_processing_data(
     return VideoProcessingData(
         input_file=input_file,
         thumbnail=thumbnail,
-        output_file=parsed_body.output_filename,
+        output_file=f"{parsed_body.output_filename}_{uuid.uuid4()}.mkv",
         only_plot=parsed_body.only_plot,
         custom_scene=custom_scene,
         output_dir=str(OUTPUT_DIR),
