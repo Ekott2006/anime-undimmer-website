@@ -1,0 +1,20 @@
+{
+  "name": "anime-undimmer-website",
+  "private": true,
+  "scripts": {
+    "dev:frontend": "wireit",
+    "dev:backend": "uv --directory backend run fastapi dev",
+    "dev": "concurrently -k -n \"FRONTEND,BACKEND\" -c \"cyan,green\" \"npm run dev:frontend\" \"npm run dev:backend\""
+  },
+  "wireit": {
+    "dev:frontend": {
+      "dependencies": [
+        "./frontend:build:watch"
+      ]
+    }
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0",
+    "wireit": "^0.14.0"
+  }
+}
